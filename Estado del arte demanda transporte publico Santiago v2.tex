@@ -1,0 +1,249 @@
+\documentclass[conference]{IEEEtran}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath}
+\usepackage{cite}
+\usepackage{url}
+\usepackage[hidelinks]{hyperref}
+\def\BibTeX{{\rm B\kern-.05em{\sc i\kern-.025em b}\kern-.08em T\kern-.1667em\lower.7ex\hbox{E}\kern-.125em X}}
+\begin{document}
+\title{State of the Art on Historical Demand for Public Transport in Santiago: Scope, Analytical Needs, and Computational Problem}
+\author{\IEEEauthorblockN{Diego Mu\~noz, Joaqu\'in Silva, and Gonzalo Cuevas}
+\IEEEauthorblockA{Universidad Diego Portales, Santiago, Chile}}
+\maketitle
+\begin{abstract}
+Payment records alone do not explain how people move on public transport. What they show depends on how trips are reconstructed, which part of the demand the source covers, and which variables it includes. We review twenty-two studies on origin--destination (OD) inference, travel conditions, validation, and the distributed processing of mobility data, and contrast them with the public documentation of the DTPM (Metropolitan Public Transport Directorate). The review keeps apart three notions that are often confused: recorded demand, estimated demand, and crowding. It also shows that the literature on transit smart card data validates estimation methods far more often than it measures their computational cost, and we did not find a study that compares processing engines on Santiago's public trip tables. From this gap we derive a computational problem: computing OD-connection indicators at several spatio-temporal granularities, repeatedly, within a bounded budget of time and memory. We then state a measurable research question about the data volume at which a distributed engine starts to outperform a single-node columnar engine, together with the metrics and experimental factors needed to answer it.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Public transportation, origin--destination matrices, smart card data, spatio-temporal data, distributed processing, Santiago de Chile.
+\end{IEEEkeywords}
+
+\section{Introduction}
+
+Knowing how many trips connect two zones helps locate where demand is concentrated, but it says nothing about how long those trips take, how many transfers they involve, what share of trips the records capture, or what the passenger actually experiences. Two connections with identical volumes can represent very different experiences. A high number of boardings at a single stop is not enough to conclude that buses ran crowded, either.
+
+Behind these analytical questions sits a computational one. The DTPM publishes derived tables of trips, stages, boardings, and alightings \cite{dtpm}. Answering the questions above means aggregating those tables along several dimensions at once (zone pair, time band, day type, mode) and recomputing the aggregates whenever a definition or a granularity changes. This is a classical analytical workload, but it is not settled whether it calls for a distributed engine or whether a single-node columnar engine is enough for the volumes involved. The transit literature has mostly validated estimation methods \cite{munizagapalma,munizaga2014,munizaga2020}. The literature on large-scale mobility processing has mostly worked with trajectories and with data from other cities \cite{doulkeridis,wu,ding}. We did not find work that connects the two for Santiago's public tables.
+
+This review is therefore guided by two questions. The first is analytical: \emph{which indicators, data, and evidence does an analysis of historical demand in Santiago need in order to characterize connections and justify reviewing them later?} The second is computational and is made precise in Section~\ref{sec:rq}: \emph{as the volume of the DTPM trip tables grows, at which point does a distributed engine compute the required indicators faster than a single-node columnar engine under the same memory budget, and does it return the same results?}
+
+We limit the scope to public transport and to retrospective analysis. Decisions about architecture, algorithms, and tools are left for a later stage, and the evaluation plan in Section~\ref{sec:rq} is what will inform them. The paper makes three contributions: (i)~a review organized around what has been resolved in the literature, what can be transferred to Santiago, and what remains to be verified; (ii)~a definition of the computational problem and of the challenges that make it a Big Data problem; and (iii)~a research question, with hypotheses, metrics, and experimental factors, that can be evaluated empirically.
+
+\section{Scope and Method of the Review}
+
+We started from the twelve academic references selected for the project and extended them with ten more, chosen to cover three topics that the first version of this review treated too briefly: distributed processing of mobility data, spatio-temporal analysis at scale, and large-scale analytical processing. The additional works were located through targeted searches and were kept when they dealt with transit or mobility data, or with the engines and storage formats such data would be processed with. This is a scoping review, not a systematic one, and it does not claim exhaustive coverage. The works are grouped by the question they help answer: how trips are obtained, which indicators describe them, how data quality is evaluated, and at what scale and with which tools such data are processed. The public documentation of the DTPM \cite{dtpm} is read alongside them to see which of the questions the published data can answer.
+
+\section{Related Work}
+
+\subsection{Payment records and trip reconstruction}
+
+Pelletier et al.\ survey the uses of smart card data for studying and planning public transport \cite{pelletier}. They show that these records reveal large-scale patterns, and they point out a limitation from the outset: because the records originate in payment, what they contain depends on how and where fares are validated.
+
+Tr\'epanier et al.\ address the inference of alighting in a bus system where only boarding is recorded \cite{trepanier}. The destination is estimated from the available information and from assumptions about travel behavior. Munizaga and Palma take the problem to the multimodal context of Santiago and combine smart card and GPS data to distinguish stages and complete trips \cite{munizagapalma}. This is the most direct local precedent for interpreting an OD matrix, in which each pair of zones represents the start and the end of a trip.
+
+Gschwender et al.\ apply these data to the planning of Transantiago \cite{gschwender}. Their value lies in tying the data to concrete planning questions, but the access they had to institutional sources, and their study period, cannot be extrapolated to the public files an academic project can use.
+
+Taken together, these works imply that an inferred destination cannot be treated as a direct observation. The DTPM already publishes derived tables of trips and stages \cite{dtpm}, so before proposing any new inference one must know which variables each table provides, how they were obtained, and which ones come without an estimate.
+
+\subsection{Travel conditions and crowding}
+
+Cerqueira et al.\ enrich OD matrices for Lisbon with trip and transfer statistics and allow different spatial and temporal cuts \cite{cerqueira}. What can be taken from this work is the idea of describing a connection with indicators that complement its volume. Doing the same in Santiago requires checking which variables exist, how they are defined, and how many records support each indicator. Neither the parameters of the Lisbon case nor its data access agreements carry over automatically.
+
+Basso et al.\ propose crowding measures for Santiago during the pandemic \cite{basso}. Their question is a different one: not how many people travel, but how much exposure there is during the trip. The difference matters because many boardings can be spread over several vehicles or concentrated in a few. Studying crowding requires an operational definition and data that support it; if the indicator is expressed as relative occupancy, for instance, it needs passenger load and vehicle capacity. Results from the pandemic period are, moreover, not direct evidence for other periods.
+
+\subsection{Validation, coverage, and fare evasion}
+
+Munizaga et al.\ combine internal checks with independent sources to evaluate estimates based on smart cards \cite{munizaga2014}. This separates two questions: whether the calculations are consistent with their inputs, and whether those inputs represent the trips one wants to characterize. Reconciling counts answers the first; the second requires independent evidence with comparable units, places, and dates. The accuracy achieved in one study is not inherited by another dataset.
+
+The work of Munizaga et al.\ on fare evasion shows that payment records can omit stages or entire trips, and that correcting this requires additional information \cite{munizaga2020}. It is a different problem from the missing destination: here a record is absent, whereas there a record exists but one of its attributes is unknown. For this reason the evasion rate of another period cannot be applied as a general factor, and one cannot assume that all published records come unweighted. The definitions and adjustments of each download have to be reviewed before the figures are interpreted.
+
+\subsection{Distributed processing of transit and mobility data}
+
+MapReduce established the model of splitting a computation into independent map tasks and combining their results in reduce tasks over a cluster \cite{dean}. Several transit studies adopted it. Wu et al.\ compute bus passenger OD from IC card and GPS data with MapReduce, partitioning the records by HBase region; their case covers two weeks in Xiamen, 295 lines and about 16.9 million bus records, of which about 14.4 million (78.9\%) yielded complete OD pairs \cite{wu}. Ding et al.\ model ride behaviors as Hadoop jobs to obtain passenger volumes and report minute-level latency on weekly data with nearly linear scalability \cite{ding}. Massobrio et al.\ use Hadoop on cloud infrastructure for two case studies with data from Montevideo, a bus quality-of-service analysis from GPS data and a mobility estimation from smart card sales \cite{massobrio}. Ouyang et al.\ use Spark to study individual regularities in Beijing \cite{ouyang}; their analysis requires repeated observations of the same card, so a weekly cut of Santiago could describe that sample but would not support claims about persistent habits.
+
+These works show that the approach is feasible and that it scales on the authors' own data and infrastructure. What they do not tell us is where the crossover lies, that is, from which volume distribution pays off, for a dataset of different size and structure, and none of them is built on the Santiago tables.
+
+\subsection{Spatio-temporal analysis at scale}
+
+Doulkeridis et al.\ survey big data frameworks for mobility analytics, covering partitioning, indexing, and query processing for spatial, spatio-temporal, and trajectory data \cite{doulkeridis}. Two observations from that survey matter here. First, only a limited number of research prototypes address spatio-temporal data in the big data setting, and most evaluations focus on purely spatial data. Second, data skew and load balancing remain open challenges, since partitions of uneven size slow down the whole computation.
+
+SpatialHadoop extends Hadoop with spatial indexing and operations \cite{eldawy}, and, as the survey notes, ST-Hadoop organizes data by time first and then partitions each slice in two dimensions. GeoSpark, now Apache Sedona, offers distributed spatial datasets and spatial query processing on Spark \cite{yu}. Two broader surveys describe the trajectory side of the field. Wang et al.\ review methods and applications of big trajectory data mining \cite{wang}, and Almeida et al.\ review big data approaches to trajectory analytics, including spatial big data and data warehouses \cite{almeida}.
+
+Most of this work targets trajectories with continuous coordinates. The DTPM publishes trips, stages, boardings, and alightings \cite{dtpm}, and OD pairs are expressed by zone. If the tables carry zone and stop identifiers rather than raw coordinates, the spatial component of the problem reduces to joins against a reference table instead of point-in-polygon operations over millions of coordinates. We have not yet verified this against the data dictionaries, and it determines whether spatial indexing is needed at all.
+
+\subsection{Large-scale analytical processing}
+
+Zaharia et al.\ describe a distributed computing foundation based on resilient distributed datasets \cite{zaharia}. Armbrust et al.\ study relational processing and query optimization in Spark SQL \cite{armbrust}, and Raasveldt and M\"uhleisen present DuckDB, an embedded analytical engine \cite{raasveldt}. These tools were designed for different conditions of use, and none of the three papers shows that one of them is necessary or superior for Santiago data.
+
+Storage is part of the same decision. Zeng et al.\ benchmark Parquet and ORC and show that the design choices of columnar formats, such as encoding, compression, and data skipping, affect performance and space differently depending on the workload \cite{zeng}. The file format is therefore an experimental variable and not an implementation detail. To decide whether the computation needs to be distributed, one first has to know the actual volume, the operations, the available resources, and the execution cost that can be afforded.
+
+\section{Analytical Needs}
+
+\subsection{Unit of analysis and temporal scope}
+
+The local background explains how estimates are constructed, and the Lisbon study suggests other indicators that could be useful. To combine them, each question has to be formulated per complete trip, per stage, per stop, or per OD pair, because counting boardings from stages and counting trips per zone are operations with different units. A sample of published days should not be read as a continuous series either. The cross-section, the spatial scale, and the time band depend on the question and must be contrasted with the DTPM metadata \cite{dtpm}.
+
+\subsection{Interpretation and limits of the evidence}
+
+The project aims to identify connections that deserve a later review. For that, volume must be read together with sample size and with the availability of each attribute. A long duration could be due to distance, routing, or transfers, and a descriptive analysis cannot tell which of them weighs more. Likewise, a concentration of boardings can justify looking at a location, but it does not prove a lack of supply or crowding. The first step is therefore to define comparable indicators with explicit limits, and only then to decide how to compute and present them.
+
+Table~\ref{tab:needs} summarizes what needs to be checked before design. A review of the data dictionaries and of the available cross-sections would show whether the questions can be answered and would allow the scope to be adjusted. At this stage neither the volume, the effective coverage, nor the completeness of the files has been verified.
+
+\begin{table}[!t]
+\caption{Needs to be resolved before design}
+\label{tab:needs}
+\centering
+\small
+\begin{tabular}{@{}p{0.2\columnwidth}p{0.72\columnwidth}@{}}
+\hline
+\textbf{Need} & \textbf{Required evidence or definition}\\
+\hline
+Unit and scope & Specify trip, stage, stop, and zone; comparable dates, modes, and time bands.\\
+Indicators & Verify availability, units, and origin of duration, transfers, and destinations.\\
+Coverage & Distinguish missing records, unknown attributes, and expansion factors.\\
+Validation & Define internal checks and the external source that would allow estimates to be contrasted.\\
+Scale & Measure rows, volume, operations, and resources before comparing tools.\\
+\hline
+\end{tabular}
+\end{table}
+
+\section{The Computational Problem}
+\label{sec:problem}
+
+\subsection{Definition}
+
+Let $T$ be the set of records of a trip or stage table. Each record has an origin zone $o$, a destination zone $d$ (possibly unknown), a start time $\tau$, a mode $m$, and, when the publication provides them, an expansion factor $w$, a duration, and a number of transfers. A granularity $g$ fixes a spatial unit, a time band, a day type, and a set of modes. For every connection $c=(o,d,g)$ the task is to compute:
+
+\begin{itemize}
+\item the recorded volume $V(c)$, as a record count and, if $w$ is published, a weighted count;
+\item the support $n(c)$, the number of records behind each indicator;
+\item the share $U(c)$ of records whose destination is unknown;
+\item the mean and dispersion of duration and transfers, where those fields exist.
+\end{itemize}
+
+The set of connections is then ranked and flagged for later review, with the indicators reported together with $n(c)$ and $U(c)$ so that no figure is read as exact without its limits.
+
+\subsection{Why this is a Big Data problem}
+
+The definition is simple, but four properties make its cost non-trivial.
+
+\emph{Repetition.} The aggregation is not computed once. It is recomputed for each granularity, for each definition of the unit of analysis, and every time a validation step changes the input. The cost grows with the number of group-by schemas times the number of files scanned.
+
+\emph{Skew.} Demand concentrates in a few zone pairs and in peak bands. Partitioning by connection key therefore produces uneven partitions, which is one of the open challenges that the survey of Doulkeridis et al.\ identifies \cite{doulkeridis}.
+
+\emph{Quality passes.} Checking coverage, unknown attributes, and weighting requires additional scans of the same data \cite{munizaga2014,munizaga2020}, so the validation effort adds to the computation rather than replacing it.
+
+\emph{Dimension joins.} Zones, stops, and time bands come from reference tables. These joins are cheap on a few thousand rows but must be performed on every record, and their cost depends on how the data are partitioned and stored \cite{zeng}.
+
+Whether these properties make distribution \emph{necessary} is an empirical question that the literature cannot answer for Santiago, because the reviewed systems were evaluated on other data and infrastructure. A distributed engine pays fixed costs for scheduling and data exchange, and a single-node engine can be fast as long as the data fit its resources. The crossover is what has to be measured.
+
+\section{Research Question and Evaluation Plan}
+\label{sec:rq}
+
+\subsection{Research question and hypotheses}
+
+\textbf{RQ.} \emph{For the DTPM trip tables, as the data volume grows from a single day to several months, at which volume $V^{*}$ does a distributed engine (Spark SQL) compute the full set of OD-connection indicators in less wall-clock time than a single-node columnar engine (DuckDB over Parquet) with the same memory budget, and are the results identical?}
+
+Two sub-questions complete it. \textbf{RQ1:} what are the actual size, row count, and share of unknown destinations of the published tables per day, week, and month? \textbf{RQ2:} how much of the distributed engine's time is lost to skew, and does the choice of partitioning key reduce it?
+
+We work with the following hypotheses:
+\begin{itemize}
+\item \textbf{H1.} Below some volume $V^{*}$ the single-node engine is faster, because the distributed engine pays fixed scheduling and shuffle costs; above it the relation reverses.
+\item \textbf{H2.} Skewed keys (central zones, peak bands) produce stragglers that reduce the distributed speedup below its ideal value.
+\item \textbf{H3.} Columnar storage with partitioning by date reduces the time of both engines relative to row-oriented text files.
+\end{itemize}
+The outcome ``no crossover within the available data'' is a valid result: it would mean that the single-node engine suffices and that distribution is not justified for this dataset.
+
+\subsection{Metrics and experimental design}
+
+Table~\ref{tab:metrics} defines the metrics and the criteria with which the question will be evaluated. The factors that will be varied are the data volume (one day, one week, one month, and longer spans if available), the storage format (text files versus Parquet), the partitioning (none versus by date), the granularity (zone pair by hour versus by time band), and, for the distributed engine, the number of workers. The time limits in the table are proposals to be confirmed after the first inspection of the files.
+
+\begin{table}[!t]
+\caption{Evaluation metrics and criteria}
+\label{tab:metrics}
+\centering
+\small
+\begin{tabular}{@{}p{0.25\columnwidth}p{0.67\columnwidth}@{}}
+\hline
+\textbf{Metric} & \textbf{Definition and criterion}\\
+\hline
+Wall-clock time & Median of at least five runs per configuration, reported for cold and warm cache.\\
+Peak memory & Maximum resident memory during the run, per engine.\\
+Throughput & Records processed per second as a function of volume.\\
+Speedup and $V^{*}$ & $S=T_{\mathrm{single}}/T_{\mathrm{dist}}$; $V^{*}$ is the smallest volume with $S>1$ sustained at larger volumes.\\
+Scalability & Speedup against number of workers (1, 2, 4, 8) at fixed volume, and run time against volume at fixed workers.\\
+Skew & Ratio between the longest and the median task duration.\\
+Equivalence & Counts identical; weighted sums within relative error $10^{-9}$; same set of flagged connections.\\
+Budget & Full recomputation within 10~min; an aggregate over a fixed granularity within 10~s (proposed).\\
+\hline
+\end{tabular}
+\end{table}
+
+\subsection{Threats to validity}
+
+The results depend on the hardware and on the version of each engine, so they will be reported with the configuration used. The public tables may be too small for distribution to matter, in which case the answer to the RQ is bounded by the data available and cannot be extrapolated to larger sources. Finally, equivalence between engines shows that both compute the same thing, not that the figures represent total demand; that second question belongs to the validation need in Table~\ref{tab:needs}.
+
+\section{Identified Gaps}
+
+Table~\ref{tab:gaps} contrasts the reviewed work on scalable processing with what the problem of Section~\ref{sec:problem} requires.
+
+\begin{table*}[!t]
+\caption{Reviewed work on scalable processing and what remains open for Santiago}
+\label{tab:gaps}
+\centering
+\small
+\begin{tabular}{@{}p{0.11\textwidth}p{0.2\textwidth}p{0.2\textwidth}p{0.4\textwidth}@{}}
+\hline
+\textbf{Work} & \textbf{Data} & \textbf{Engine} & \textbf{What remains open for Santiago}\\
+\hline
+Wu et al.\ \cite{wu} & Xiamen IC card and bus GPS, two weeks & MapReduce on HBase & Behavior on public derived tables; comparison with a single-node alternative.\\
+Ding et al.\ \cite{ding} & Bus smart card data, weekly cuts & Hadoop MapReduce & Whether near-linear scalability holds for other schemas, skew included.\\
+Massobrio et al.\ \cite{massobrio} & Montevideo bus GPS and smart card sales & Hadoop on cloud & Cost and performance with current engines and columnar storage.\\
+Ouyang et al.\ \cite{ouyang} & Beijing smart card data & Spark & Requires repeated observations of the same card, not available in weekly cuts.\\
+Doulkeridis et al.\ \cite{doulkeridis} & Mobility data in general & Survey of Hadoop and Spark frameworks & Few spatio-temporal evaluations; skew unresolved.\\
+Yu et al.\ \cite{yu} & Spatial datasets & GeoSpark (Apache Sedona) & Whether spatial indexing is needed when zones are a reference table.\\
+Zeng et al.\ \cite{zeng} & Benchmark workloads & Parquet and ORC & Effect of format and partitioning on OD aggregation.\\
+\hline
+\end{tabular}
+\end{table*}
+
+The number of trips between two zones does not distinguish connections with very different durations and transfers. Cerqueira et al.\ show that these indicators can be computed for Lisbon \cite{cerqueira}, but it is not established whether the equivalent DTPM fields are available with the definitions needed for their use \cite{dtpm}. As long as this is unknown, two connections with the same recorded demand cannot be compared in terms of what the passenger experiences.
+
+A portion of the destinations is unknown, and the published figures may mix counts with weighted estimates. Validation and evasion studies show that both aspects affect how the data should be read \cite{munizaga2014,munizaga2020}, but it remains unclear how much of this processing the DTPM already incorporates. The risk is that a figure published without indication tends to be read as exact.
+
+The crowding results come from the pandemic period \cite{basso}, and the accuracy of the estimates was evaluated with independent sources in specific studies \cite{munizaga2014}. The reviewed works do not allow us to know whether this evidence holds in other periods or whether a comparable external source exists, so crowding and destination accuracy must be contrasted with public data with care.
+
+On the computational side, the studies of transit data on distributed platforms show feasibility on their own data and infrastructure \cite{wu,ding,massobrio}, and the studies of tools describe systems designed for different conditions of use \cite{zaharia,armbrust,raasveldt}. None establishes which is appropriate for Santiago's transport data, and the actual volume of the downloads, the operations involved, and the available resources are not documented. This is the gap that the research question of Section~\ref{sec:rq} addresses.
+
+\section{Conclusion}
+
+The literature offers methods for inference and validation, as well as ways to describe trips beyond their volume. For Santiago, the first step is to verify what the DTPM data represent and which questions they allow to be answered. Recorded demand, occupancy, and total demand are distinct concepts, and keeping them separate is what makes a defensible analysis possible, with explicit information needs and evaluation criteria.
+
+The review also shows that the computational side has not been examined for these data. The problem of computing OD-connection indicators at several granularities, repeatedly and within a bounded budget, is well defined, and the question of when distribution pays off against a single-node columnar engine can be answered by measurement. The choice of a solution should rest on those measurements and on the review of the files, and not the other way around.
+
+\begin{thebibliography}{99}
+\bibitem{pelletier} M.-P. Pelletier, M. Tr\'epanier, and C. Morency, ``Smart card data use in public transit: A literature review,'' \emph{Transportation Research Part C: Emerging Technologies}, vol. 19, no. 4, pp. 557--568, 2011, doi:10.1016/j.trc.2010.12.003.
+\bibitem{trepanier} M. Tr\'epanier, N. Tranchant, and R. Chapleau, ``Individual trip destination estimation in a transit smart card automated fare collection system,'' \emph{Journal of Intelligent Transportation Systems}, vol. 11, no. 1, pp. 1--14, 2007, doi:10.1080/15472450601122256.
+\bibitem{munizagapalma} M. A. Munizaga and C. Palma, ``Estimation of a disaggregate multimodal public transport Origin--Destination matrix from passive smartcard data from Santiago, Chile,'' \emph{Transportation Research Part C: Emerging Technologies}, vol. 24, pp. 9--18, 2012, doi:10.1016/j.trc.2012.01.007.
+\bibitem{gschwender} A. Gschwender, M. Munizaga, and C. Simonetti, ``Using smart card and GPS data for policy and planning: The case of Transantiago,'' \emph{Research in Transportation Economics}, vol. 59, pp. 242--249, 2016, doi:10.1016/j.retrec.2016.05.004.
+\bibitem{dtpm} Directorio de Transporte P\'ublico Metropolitano, ``Matrices de viaje: tablas de viajes, etapas y subidas y bajadas,'' Portal oficial. [Online]. Available: \url{https://dtpm.cl/index.php/documentos/matrices-de-viaje}. Accessed: Nov. 4, 2026.
+\bibitem{cerqueira} S. Cerqueira, E. Arsenio, and R. Henriques, ``Inference of dynamic origin--destination matrices with trip and transfer status from individual smart card data,'' \emph{European Transport Research Review}, vol. 14, p. 42, 2022, doi:10.1186/s12544-022-00562-1.
+\bibitem{basso} F. Basso, J. Frez, H. Hern\'andez, V. Leiva, R. Pezoa, and M. Varas, ``Crowding on public transport using smart card data during the COVID-19 pandemic: New methodology and case study in Chile,'' \emph{Sustainable Cities and Society}, vol. 96, p. 104712, 2023, doi:10.1016/j.scs.2023.104712.
+\bibitem{munizaga2014} M. Munizaga, F. Devillaine, C. Navarrete, and D. Silva, ``Validating travel behavior estimated from smartcard data,'' \emph{Transportation Research Part C: Emerging Technologies}, vol. 44, pp. 70--79, 2014, doi:10.1016/j.trc.2014.03.008.
+\bibitem{munizaga2020} M. A. Munizaga, A. Gschwender, and N. Gallegos, ``Fare evasion correction for smartcard-based origin--destination matrices,'' \emph{Transportation Research Part A: Policy and Practice}, vol. 141, pp. 307--322, 2020, doi:10.1016/j.tra.2020.09.008.
+\bibitem{ouyang} Q. Ouyang, Y. Lv, Y. Ren, J. Ma, and J. Li, ``Passenger travel regularity analysis based on a large scale smart card data,'' \emph{Journal of Advanced Transportation}, vol. 2018, Art. no. 9457486, 2018, doi:10.1155/2018/9457486.
+\bibitem{zaharia} M. Zaharia \emph{et al.}, ``Resilient distributed datasets: A fault-tolerant abstraction for in-memory cluster computing,'' in \emph{Proc. 9th USENIX Symp. Networked Systems Design and Implementation (NSDI 12)}, 2012, pp. 15--28.
+\bibitem{armbrust} M. Armbrust \emph{et al.}, ``Spark SQL: Relational data processing in Spark,'' in \emph{Proc. 2015 ACM SIGMOD Int. Conf. Management of Data}, 2015, pp. 1383--1394, doi:10.1145/2723372.2742797.
+\bibitem{raasveldt} M. Raasveldt and H. M\"uhleisen, ``DuckDB: An embeddable analytical database,'' in \emph{Proc. 2019 Int. Conf. Management of Data}, ACM, 2019, doi:10.1145/3299869.3320212.
+\bibitem{dean} J. Dean and S. Ghemawat, ``MapReduce: Simplified data processing on large clusters,'' \emph{Communications of the ACM}, vol. 51, no. 1, pp. 107--113, 2008.
+\bibitem{wu} Q. Wu, K. Su, and Z. Zou, ``A MapReduce-based method for parallel calculation of bus passenger origin and destination from massive transit data,'' \emph{Journal of Geo-information Science}, vol. 20, no. 5, pp. 647--655, 2018.
+\bibitem{ding} W. Ding, Z. Wang, and Z. Zhao, ``A platform service for passenger volume analysis on massive smart card data in public transportation domain,'' in \emph{Collaborative Computing: Networking, Applications and Worksharing (CollaborateCom 2019)}, Springer, 2019, doi:10.1007/978-3-030-30146-0\_46.
+\bibitem{massobrio} R. Massobrio, S. Nesmachnow, A. Tchernykh \emph{et al.}, ``Towards a cloud computing paradigm for big data analysis in smart cities,'' \emph{Programming and Computer Software}, vol. 44, pp. 181--189, 2018, doi:10.1134/S0361768818030052.
+\bibitem{doulkeridis} C. Doulkeridis, A. Vlachou, N. Pelekis, and Y. Theodoridis, ``A survey on big data processing frameworks for mobility analytics,'' \emph{ACM SIGMOD Record}, vol. 50, no. 2, pp. 18--29, 2021, doi:10.1145/3484622.3484626.
+\bibitem{eldawy} A. Eldawy and M. F. Mokbel, ``The ecosystem of SpatialHadoop,'' \emph{SIGSPATIAL Special}, vol. 6, no. 3, pp. 3--10, 2015, doi:10.1145/2766196.2766198.
+\bibitem{yu} J. Yu, Z. Zhang, and M. Sarwat, ``Spatial data management in Apache Spark: The GeoSpark perspective and beyond,'' \emph{GeoInformatica}, vol. 23, pp. 37--78, 2019, doi:10.1007/s10707-018-0330-9.
+\bibitem{wang} D. Wang, T. Miwa, and T. Morikawa, ``Big trajectory data mining: A survey of methods, applications, and services,'' \emph{Sensors}, vol. 20, no. 16, p. 4571, 2020, doi:10.3390/s20164571.
+\bibitem{almeida} D. R. de Almeida, C. de S. Baptista, F. G. de Andrade, and A. Soares, ``A survey on big data for trajectory analytics,'' \emph{ISPRS Int. J. Geo-Information}, vol. 9, no. 2, p. 88, 2020.
+\bibitem{zeng} X. Zeng, Y. Hui, J. Shen, A. Pavlo, W. McKinney, and H. Zhang, ``An empirical evaluation of columnar storage formats,'' \emph{Proc. VLDB Endowment}, vol. 17, no. 2, pp. 148--161, 2023, doi:10.14778/3626292.3626298.
+\end{thebibliography}
+\end{document}

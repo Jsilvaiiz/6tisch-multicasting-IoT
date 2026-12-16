@@ -71,7 +71,7 @@ def _start(dev_mode):
         host     = config['host'],
         port     = listen_port,
         mode     = None,
-        callback = on_close_callback
+        close_callback= on_close_callback
     )
 
 
@@ -95,7 +95,7 @@ def create_config_json():
         stdin  = subprocess.PIPE,
         stdout = subprocess.PIPE
     )
-    _ = popen.communicate(json.dumps(default_config))
+    _ = popen.communicate(json.dumps(default_config).encode())
     if popen.returncode != 0:
         raise ValueError('invalid default config.json')
 

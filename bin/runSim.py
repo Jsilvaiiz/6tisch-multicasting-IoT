@@ -166,7 +166,8 @@ def merge_output_files(folder_path):
     Read the dataset folders and merge the datasets (usefull when using multiple CPUs).
     :param string folder_path:
     """
-
+    if not os.path.exists(folder_path):
+        return
     for subfolder in os.listdir(folder_path):
         # subfolder could have '[' in its name, which is a special character
         # for glob. This needs to be escaped.
@@ -303,6 +304,7 @@ def main():
     merge_output_files(folder_path)
 
     # copy config file into output directory
+    os.makedirs(folder_path, exist_ok=True)
     with open(os.path.join(folder_path, 'config.json'), 'w') as f:
         f.write(simconfig.get_config_data())
 

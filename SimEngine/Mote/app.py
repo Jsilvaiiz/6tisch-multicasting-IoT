@@ -28,6 +28,8 @@ def App(mote):
 
     settings = SimEngine.SimSettings.SimSettings()
 
+    if settings.app == u'AppMulticast':
+        return AppMulticast(mote)
     # use mote.id to determine whether it is the root or not instead of using
     # mote.dagRoot because mote.dagRoot is not initialized when application is
     # instantiated
@@ -238,7 +240,6 @@ class AppBurst(AppBase):
     def __init__(self, mote, **kwargs):
         super(AppBurst, self).__init__(mote, **kwargs)
         self.done = False
-
     def startSendingData(self):
         if not self.done:
             # schedule app_burstNumPackets packets in app_burstTimestamp
@@ -265,3 +266,112 @@ class AppBurst(AppBase):
                 dstIp         = self.mote.rpl.dodagId,
                 packet_length = self.settings.app_pkLength
             )
+
+class AppMulticast(AppBase):
+    """Aplicación para evaluar protocolos multicast (SMRF, BMRF, MBMRF)
+    en redes TSCH-RPL.
+    """
+
+    DEFAULT_MCAST_GROUP = u'ff1e::1'
+
+    def __init__(self, mote, **kwargs):
+        super(AppMulticast, self).__init__(mote, **kwargs)
+        self.sending_first_packet = True
+        self.subscribed           = False
+
+    def _ensure_subscription(self):
+        if self.subscribed:
+            return
+        self.subscribed = True
+
+        group_ip = getattr(self.settings, u'mcast_group_ip', self.DEFAULT_MCAST_GROUP)
+        sub_ratio = getattr(self.settings, u'mcast_subscriber_ratio', 0.5)
+
+        # El root no necesita suscribirse como receptor a menos que se indique;
+        # los nodos no-root se suscriben según sub_ratio (determinístico por ID para reproducibilidad)
+        if not self.mote.dagRoot:
+            rng = random.Random(hash((str(self.settings.exec_randomSeed), self.mote.id)))
+            if rng.random() <= sub_ratio:
+                self.mote.rpl.my_multicast_groups.add(group_ip)
+                self.log(
+                    SimEngine.SimLog.LOG_APP_TX,  # o un evento propio como 'mcast.subscribe'
+                    {
+                        u'_mote_id': self.mote.id,
+                        u'packet': {
+                            u'type': u'MCAST_SUBSCRIBE',
+                            u'net': {u'dstIp': group_ip},
+                            u'app': {}
+                        }
+                    }
+                )
+                # Disparar DAO inmediato para propagar la suscripción hacia arriba
+                if self.mote.rpl.getPreferredParent() is not None:
+                    self.mote.rpl._schedule_sendDAO(firstDAO=True)
+
+    def startSendingData(self):
+        self._ensure_subscription()
+
+        if self.sending_first_packet:
+            # Si soy el dagRoot, esperar un tiempo de convergencia inicial (ej. 60s)
+            # para que los nodos se unan y envíen sus DAOs de suscripción
+            if self.mote.dagRoot:
+                warmup = getattr(self.settings, u'mcast_warmup_sec', 60.0)
+                self.engine.scheduleIn(
+                    delay          = warmup,
+                    cb             = self._schedule_transmission,
+                    uniqueTag      = (u'AppMulticast_warmup', self.mote.id),
+                    intraSlotOrder = d.INTRASLOTORDER_ADMINTASKS,
+                )
+            else:
+                self._schedule_transmission()
+
+    def _is_multicast_sender(self):
+        source_mode = getattr(self.settings, u'mcast_source_mode', u'root')
+        if source_mode == u'root':
+            return self.mote.dagRoot
+        elif source_mode == u'leaf':
+            # Un único nodo hoja (el de mayor ID) actúa como fuente multicast
+            return self.mote.id == (self.settings.exec_numMotes - 1)
+        elif source_mode == u'any':
+            return True
+        return False
+
+    def _schedule_transmission(self):
+        if not self._is_multicast_sender():
+            return
+
+        assert self.settings.app_pkPeriod >= 0
+        if self.settings.app_pkPeriod == 0:
+            return
+
+        if self.sending_first_packet:
+            delay = self.settings.tsch_slotDuration + (self.settings.app_pkPeriod * random.random())
+            self.sending_first_packet = False
+        else:
+            delay = self.settings.app_pkPeriod * (
+                1 + random.uniform(-self.settings.app_pkPeriodVar, self.settings.app_pkPeriodVar)
+            )
+
+        self.engine.scheduleIn(
+            delay          = delay,
+            cb             = self._send_multicast_event,
+            uniqueTag      = (u'AppMulticast', u'scheduled_by_{0}'.format(self.mote.id)),
+            intraSlotOrder = d.INTRASLOTORDER_ADMINTASKS,
+        )
+
+    def _send_multicast_event(self):
+        if not self.mote.dagRoot and self.mote.rpl.dodagId is None:
+            self.sending_first_packet = True
+            return
+
+        group_ip   = getattr(self.settings, u'mcast_group_ip', self.DEFAULT_MCAST_GROUP)
+        burst_size = getattr(self.settings, u'mcast_burst_size', 1)
+
+        for _ in range(burst_size):
+            self._send_packet(
+                dstIp         = group_ip,
+                packet_length = self.settings.app_pkLength
+            )
+
+        self._schedule_transmission()
+        

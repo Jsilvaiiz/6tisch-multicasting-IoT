@@ -68,6 +68,11 @@ class Rpl(object):
         self._tx_stat                  = {}      # indexed by mote_id
         self.dis_mode = self._get_dis_mode()
 
+        self.mop = 3  # Storing Mode with Multicast Support (RFC 6550)
+        self.downward_routing_table = {}   # child_ipv6 -> next_hop_mac
+        self.multicast_children     = {}   # group_ipv6 -> set(child_mac_addr)
+        self.my_multicast_groups    = set() # grupos a los que este nodo está suscrito
+
     #======================== public ==========================================
 
     # getters/setters
@@ -98,6 +103,7 @@ class Rpl(object):
             # now start a new RPL instance; reset the timer as per Section 8.3 of
             # RFC 6550
             self.trickle_timer.reset()
+            self.mote.app.startSendingData()
         else:
             if self.settings.rpl_of:
                 # update OF with one specified in config.json
@@ -293,6 +299,7 @@ class Rpl(object):
             u'app': {
                 u'rank':          rank,
                 u'dodagId':       self.dodagId,
+                u'mop':            self.mop,
             },
             u'net': {
                 u'srcIp':         self.mote.get_ipv6_link_local_addr(),
@@ -318,7 +325,11 @@ class Rpl(object):
         # abort if I'm the DAGroot (I don't need to parse a DIO)
         if self.mote.dagRoot:
             return
-
+        
+        # Validar que el modo de operación (MOP = 3) coincida
+        if packet[u'app'].get(u'mop') != self.mop:
+            return
+        
         # log
         self.log(
             SimEngine.SimLog.LOG_RPL_DIO_RX,
@@ -437,16 +448,21 @@ class Rpl(object):
         parent_mac_addr = netaddr.EUI(self.of.get_preferred_parent())
         prefix = netaddr.IPAddress(d.IPV6_DEFAULT_PREFIX)
         parent_ipv6_addr = str(parent_mac_addr.ipv6(prefix))
-
+        
+        aggregated_mcast_groups = list(
+            self.my_multicast_groups | set(self.multicast_children.keys())
+        )
         # create
         newDAO = {
             u'type':                d.PKT_TYPE_DAO,
             u'app': {
                 u'parent_addr':     parent_ipv6_addr,
+                u'target_addr':         self.mote.get_ipv6_global_addr(),
+                u'multicast_groups':    aggregated_mcast_groups,
             },
             u'net': {
                 u'srcIp':           self.mote.get_ipv6_global_addr(),
-                u'dstIp':           self.dodagId,       # to DAGroot
+                u'dstIp':           parent_ipv6_addr,       # to DAGroot
                 u'packet_length':   d.PKT_LEN_DAO,
             },
         }
@@ -471,7 +487,6 @@ class Rpl(object):
         DAGroot receives DAO, store parent/child relationship for source route calculation.
         """
 
-        assert self.mote.dagRoot
 
         # log
         self.log(
@@ -481,13 +496,30 @@ class Rpl(object):
                 u'packet':   packet,
             }
         )
+        child_mac = packet[u'mac'][u'srcMac']
+        target_ipv6 = packet[u'app'].get(u'target_addr', packet[u'net'][u'srcIp'])
 
-        # store parent/child relationship for source route calculation
-        self.addParentChildfromDAOs(
-            parent_addr   = packet[u'app'][u'parent_addr'],
-            child_addr    = packet[u'net'][u'srcIp']
-        )
+        self.downward_routing_table[target_ipv6] = child_mac
+        if self.mote.dagRoot:
+            self.addParentChildfromDAOs(
+                parent_addr = packet[u'app'][u'parent_addr'],
+                child_addr  = target_ipv6
+            )
 
+        mcast_groups = packet[u'app'].get(u'multicast_groups', [])
+        new_group_added = False
+        for group_ip in mcast_groups:
+            if group_ip not in self.multicast_children:
+                self.multicast_children[group_ip] = set()
+                new_group_added = True
+            self.multicast_children[group_ip].add(child_mac)
+
+        if not self.mote.dagRoot:
+            if new_group_added:
+                self._schedule_sendDAO(firstDAO=True)
+            else:
+                self._schedule_sendDAO(firstDAO=False)
+                
     # source route
 
     def computeSourceRoute(self, dst_addr):
@@ -667,8 +699,10 @@ class RplOF0(RplOFBase):
 
         if neighbor[u'numTx'] >= self.ETX_NUM_TX_CUTOFF:
             # update ETX
-            assert neighbor[u'numTxAck'] > 0
-            neighbor[u'etx'] = float(neighbor[u'numTx']) / neighbor[u'numTxAck']
+            if neighbor[u'numTxAck'] > 0:
+                neighbor[u'etx'] = float(neighbor[u'numTx']) / neighbor[u'numTxAck']
+            else:
+                neighbor[u'etx'] = self.UPPER_LIMIT_OF_ACCEPTABLE_ETX + 1
             # reset counters
             neighbor[u'numTx'] = 0
             neighbor[u'numTxAck'] = 0

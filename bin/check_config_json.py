@@ -125,6 +125,16 @@ def collect_setting_keys_in_use():
     # add exec_minutesPerRun which is found only in SimSettings, which
     # is not processed in the loop above
     setting_keys.add('exec_minutesPerRun')
+    setting_keys.update([
+        'multicast_protocol',
+        'mcast_group_ip',
+        'mcast_subscriber_ratio',
+        'mcast_warmup_sec',
+        'mcast_source_mode',
+        'mcast_burst_size',
+        'bmrf_threshold',
+        'mcast_bcast_cells',
+    ])
     return setting_keys
 
 

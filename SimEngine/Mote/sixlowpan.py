@@ -43,6 +43,8 @@ class Sixlowpan(object):
         self.fragmentation        = globals()[self.settings.fragmentation](self)
 
         self.on_link_neighbor_list = []
+        self.multicast_cache       = set()
+        self._mcast_seq_counter    = 0
 
     #======================== public ==========================================
 
@@ -81,6 +83,9 @@ class Sixlowpan(object):
         )
 
         # add source route, if needed
+        if goOn and self._is_data_multicast(packet):
+            self._handle_multicast_tx(packet)
+            return
         if goOn:
             if (
                     (self.mote.dagRoot)
@@ -175,6 +180,9 @@ class Sixlowpan(object):
 
         # handle packet
         if goOn:
+            if packet[u'type'] != d.PKT_TYPE_FRAG and self._is_data_multicast(packet):
+                self._handle_multicast_rx(packet)
+                return
             if  (
                     packet[u'type']!=d.PKT_TYPE_FRAG # in case of fragment forwarding
                     and
@@ -319,7 +327,13 @@ class Sixlowpan(object):
                 self.mote.tsch.enqueue(fwdFrag)
 
     #======================== private ==========================================
-
+    def _is_data_multicast(self, packet):
+            if packet[u'type'] != d.PKT_TYPE_DATA:
+                return False
+            dst_ip = netaddr.IPAddress(packet[u'net'][u'dstIp'])
+            is_mcast = (dst_ip.words[0] & 0xFF00) == 0xFF00
+            is_rpl_control = (str(dst_ip) == d.IPV6_ALL_RPL_NODES_ADDRESS)
+            return is_mcast and not is_rpl_control
     def _add_on_link_neighbor(self, mac_addr):
         # FIXME: we may need _add_on_link_neighbor() as well
         self.on_link_neighbor_list.append(mac_addr)
@@ -377,6 +391,185 @@ class Sixlowpan(object):
         return mac_addr
 
 
+    def _get_mcast_packet_id(self, packet):
+        src_ip = packet[u'net'][u'srcIp']
+        if u'seq' in packet[u'app']:
+            seq = packet[u'app'][u'seq']
+        elif u'mcast_seq' in packet[u'net']:
+            seq = packet[u'net'][u'mcast_seq']
+        else:
+            self._mcast_seq_counter += 1
+            packet[u'net'][u'mcast_seq'] = self._mcast_seq_counter
+            seq = self._mcast_seq_counter
+        return (src_ip, seq)
+
+    def _enqueue_mcast_copy(self, base_packet, dst_mac, downward_flag, jitter_max_asn=0):
+        pkt = copy.deepcopy(base_packet)
+        pkt[u'net'][u'downward'] = downward_flag
+        pkt[u'mac'] = {
+            u'srcMac': self.mote.get_mac_addr(),
+            u'dstMac': dst_mac,
+        }
+        frags = self.fragmentation.fragmentPacket(pkt)
+
+        def _push_to_tsch():
+            for frag in frags:
+                self.mote.tsch.enqueue(frag)
+
+        if jitter_max_asn > 0:
+            delay_asn = random.randint(1, jitter_max_asn)
+            self.engine.scheduleAtAsn(
+                asn            = self.engine.getAsn() + delay_asn,
+                cb             = _push_to_tsch,
+                uniqueTag      = (self.mote.id, u'mcast_jitter', id(pkt)),
+                intraSlotOrder = d.INTRASLOTORDER_STACKTASKS,
+            )
+        else:
+            _push_to_tsch()
+
+    def _handle_multicast_tx(self, packet):
+        """Punto de entrada cuando ESTE nodo genera un paquete multicast."""
+        dst_ip   = packet[u'net'][u'dstIp']
+        protocol = getattr(self.settings, u'multicast_protocol', u'SMRF')
+        parent   = self.mote.rpl.getPreferredParent()
+        children = set(self.mote.rpl.multicast_children.get(dst_ip, set()))
+
+        if protocol == u'SMRF':
+            if self.mote.dagRoot:
+                self.multicast_cache.add(self._get_mcast_packet_id(packet))
+                if children:
+                    self._enqueue_mcast_copy(packet, d.BROADCAST_ADDRESS, downward_flag=True)
+            else:
+                # No añadir a multicast_cache todavía para poder recibirlo cuando baje del root
+                if parent:
+                    self._enqueue_mcast_copy(packet, parent, downward_flag=False)
+
+        elif protocol in [u'BMRF', u'MBMRF']:
+            self.multicast_cache.add(self._get_mcast_packet_id(packet))
+            if not self.mote.dagRoot and parent:
+                self._enqueue_mcast_copy(packet, parent, downward_flag=False)
+            self._forward_downward_bmrf_mbmrf(packet, children, protocol)
+
+    def _handle_multicast_rx(self, packet):
+        """Punto de entrada cuando ESTE nodo recibe un paquete multicast por radio."""
+        dst_ip   = packet[u'net'][u'dstIp']
+        prev_hop = packet[u'mac'][u'srcMac']
+        protocol = getattr(self.settings, u'multicast_protocol', u'SMRF')
+        parent   = self.mote.rpl.getPreferredParent()
+
+        # Verificar hop_limit
+        if packet[u'net'].get(u'hop_limit', 2) < 2:
+            self.mote.drop_packet(packet=packet, reason=SimEngine.SimLog.DROPREASON_TIME_EXCEEDED)
+            return
+        packet[u'net'][u'hop_limit'] -= 1
+
+        # Entrega a capa de aplicación local si estoy suscrito al grupo
+        def _deliver_local_if_subscribed():
+            if dst_ip in self.mote.rpl.my_multicast_groups:
+                self.mote.app.recvPacket(copy.deepcopy(packet))
+
+        # ---------------- PROTOCOLO 1: SMRF ----------------
+        if protocol == u'SMRF':
+            # Caso A: Paquete subiendo hacia el root (unicast desde un hijo)
+            if not packet[u'net'].get(u'downward', False):
+                if self.mote.dagRoot:
+                    # Al llegar al root, inicia la inundación descendente (sin entregar dos veces)
+                    pkt_id = self._get_mcast_packet_id(packet)
+                    if pkt_id not in self.multicast_cache:
+                        self.multicast_cache.add(pkt_id)
+                        _deliver_local_if_subscribed()
+                        children = self.mote.rpl.multicast_children.get(dst_ip, set())
+                        if children:
+                            self._enqueue_mcast_copy(packet, d.BROADCAST_ADDRESS, downward_flag=True)
+                elif parent:
+                    # Nodo intermedio sigue subiendo el paquete unicast al root (sin entregar localmente aún)
+                    self._enqueue_mcast_copy(packet, parent, downward_flag=False)
+                return
+
+            # Caso B: Paquete bajando desde el root (downward == True)
+            # Regla estricta de SMRF: solo aceptar si proviene del padre preferido
+            if prev_hop != parent:
+                return
+
+            pkt_id = self._get_mcast_packet_id(packet)
+            if pkt_id in self.multicast_cache:
+                return
+            self.multicast_cache.add(pkt_id)
+
+            _deliver_local_if_subscribed()
+
+            children = self.mote.rpl.multicast_children.get(dst_ip, set())
+            if children:
+                # Jitter corto (1 a 3 slots) para evitar colisiones entre hermanos en celda compartida
+                self._enqueue_mcast_copy(
+                    packet,
+                    d.BROADCAST_ADDRESS,
+                    downward_flag=True,
+                    jitter_max_asn=3
+                )
+
+        # ---------------- PROTOCOLOS 2 y 3: BMRF / MBMRF ----------------
+        elif protocol in [u'BMRF', u'MBMRF']:
+            pkt_id = self._get_mcast_packet_id(packet)
+            if pkt_id in self.multicast_cache:
+                # Duplicado descartado
+                return
+            self.multicast_cache.add(pkt_id)
+
+            _deliver_local_if_subscribed()
+
+            # 1. Reenvío ascendente (Upward): si no vino del padre preferido y no soy root
+            if not self.mote.dagRoot and parent and prev_hop != parent:
+                self._enqueue_mcast_copy(packet, parent, downward_flag=False)
+
+            # 2. Reenvío descendente (Downward): hijos suscritos excepto quien lo envió
+            children = set(self.mote.rpl.multicast_children.get(dst_ip, set())) - {prev_hop}
+            self._forward_downward_bmrf_mbmrf(packet, children, protocol)
+
+    def _forward_downward_bmrf_mbmrf(self, packet, children, protocol):
+        if not children:
+            return
+
+        threshold = getattr(self.settings, u'bmrf_threshold', 2)
+
+        if protocol == u'BMRF':
+            # BMRF clásico (Lorente et al., 2017): umbral fijo sobre número de hijos
+            if len(children) <= threshold:
+                for child_mac in children:
+                    self._enqueue_mcast_copy(packet, child_mac, downward_flag=True)
+            else:
+                self._enqueue_mcast_copy(
+                    packet,
+                    d.BROADCAST_ADDRESS,
+                    downward_flag=True,
+                    jitter_max_asn=3
+                )
+
+        elif protocol == u'MBMRF':
+            # MBMRF (Hunde & Ismail, 2025): selección mixta consciente de enlaces/celdas TSCH
+            # Clasificar hijos según disponibilidad de celda dedicada/autónoma y calidad de enlace
+            dedicated_children = []
+            shared_children    = []
+            for child_mac in children:
+                has_tx_cell = bool(self.mote.sf.get_tx_cells(child_mac))
+                q_len = self.mote.tsch.get_num_packet_in_tx_queue(child_mac)
+                if has_tx_cell and q_len < (self.mote.tsch.txQueueSize * 0.7):
+                    dedicated_children.append(child_mac)
+                else:
+                    shared_children.append(child_mac)
+
+            # Si el grupo sin celda dedicada supera el umbral, usar broadcast para ellos;
+            # de lo contrario, aprovechar unicast con ACK en TSCH
+            if len(shared_children) > threshold:
+                self._enqueue_mcast_copy(
+                    packet,
+                    d.BROADCAST_ADDRESS,
+                    downward_flag=True,
+                    jitter_max_asn=2
+                )
+            else:
+                for child_mac in (dedicated_children + shared_children):
+                    self._enqueue_mcast_copy(packet, child_mac, downward_flag=True)
 class Fragmentation(object):
     """The base class for forwarding implementations of fragments
     """

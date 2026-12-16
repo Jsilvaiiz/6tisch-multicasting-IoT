@@ -450,14 +450,15 @@ class Tsch(object):
                 packet[u'mac'][u'dstMac'] != d.BROADCAST_ADDRESS
                 and
                 isinstance(self.mote.sf, SchedulingFunctionMSF)
-                and
-                not self.mote.sf.get_tx_cells(packet[u'mac'][u'dstMac'])
             ):
-            # on-demand allocation of autonomous TX cell
-            self.mote.sf.allocate_autonomous_tx_cell(
+            if not self.mote.sf.get_tx_cells(packet[u'mac'][u'dstMac']):
+                # on-demand allocation of autonomous TX cell
+                self.mote.sf.allocate_autonomous_tx_cell(
+                    packet[u'mac'][u'dstMac']
+                )
+            self.mote.sf.check_burst_queue_occupancy(
                 packet[u'mac'][u'dstMac']
             )
-
         return goOn
 
     def dequeue(self, packet):
@@ -601,7 +602,9 @@ class Tsch(object):
             assert self.pktToSend[u'type'] in [
                 d.PKT_TYPE_EB,
                 d.PKT_TYPE_DIO,
-                d.PKT_TYPE_DIS
+                d.PKT_TYPE_DIS,
+                d.PKT_TYPE_DATA,
+                d.PKT_TYPE_FRAG
             ]
             assert isACKed == False
 
@@ -812,7 +815,9 @@ class Tsch(object):
                 elif u'net' in packet:
                     assert packet[u'type'] in [
                         d.PKT_TYPE_DIO,
-                        d.PKT_TYPE_DIS
+                        d.PKT_TYPE_DIS,
+                        d.PKT_TYPE_DATA,
+                        d.PKT_TYPE_FRAG
                     ]
                     self.mote.sixlowpan.recvPacket(packet)
                 else:

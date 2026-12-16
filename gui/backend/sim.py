@@ -121,7 +121,7 @@ def put_default_config(config_str):
         stdout = subprocess.PIPE,
         stderr = subprocess.PIPE
     )
-    _, stderrdata = popen.communicate(json.dumps(new_config))
+    _, stderrdata = popen.communicate(json.dumps(config).encode('utf-8'))
 
     if popen.returncode == 0:
         # if the check succeeds, update the default config.json
@@ -292,6 +292,7 @@ def start(settings, log_notification_filter='all', stderr_redirect=True):
             dat_file_path = sim_settings.getOutputFile()
             subdir_path = os.path.dirname(dat_file_path)
             new_file_name = subdir_path + '.dat'
+            SimEngine.SimLog.SimLog().destroy()
             os.rename(dat_file_path, new_file_name)
             os.rmdir(subdir_path)
         else:
@@ -494,24 +495,44 @@ def _overwrite_sim_log_log(log_notification_filter):
     sim_log = SimLog.SimLog()
     sim_log.original_log = sim_log.log
 
+    # Rastreo en memoria para calcular PDR multicast real en la GUI
+    suscriptores = set()
+    recepciones_vistas = set()
+
     def _new_log(self, simlog, content):
         self.original_log(simlog, content)
 
-        # content is expected to be updated adding _asn, _type
         assert '_asn' in content
         assert '_type' in content
 
-        if (
-                (_filter == 'all')
-                or
-                (content['_type'] in _filter)
-            ):
+        tipo = content['_type']
+        pkt = content.get('packet')
+
+        if tipo == 'app.tx' and isinstance(pkt, dict):
+            if pkt.get('type') == 'MCAST_SUBSCRIBE':
+                # Registrar el nodo suscriptor y NO enviarlo como tráfico de datos a la GUI
+                suscriptores.add(content.get('_mote_id'))
+                return
+            elif 'app' in pkt and 'net' in pkt:
+                # Por cada paquete multicast emitido, notificar 1 app.tx por cada suscriptor activo
+                num_subs = max(len(suscriptores), 1)
+                for _ in range(num_subs):
+                    eel.notifyLogEvent(content)
+                return
+
+        elif tipo == 'app.rx' and isinstance(pkt, dict) and 'app' in pkt and 'net' in pkt:
+            mote_id = content.get('_mote_id')
+            clave = (pkt['net']['srcIp'], pkt['app']['appcounter'], mote_id)
+            # Evitar duplicados y contar solo recepciones de suscriptores reales
+            if mote_id in suscriptores and clave not in recepciones_vistas:
+                recepciones_vistas.add(clave)
+                eel.notifyLogEvent(content)
+            return
+
+        if (_filter == 'all') or (tipo in _filter):
             eel.notifyLogEvent(content)
-        else:
-            pass
 
     sim_log.log = types.MethodType(_new_log, sim_log)
-
 
 def _save_config_json(sim_settings, saving_settings):
     # put config.json under the data directory

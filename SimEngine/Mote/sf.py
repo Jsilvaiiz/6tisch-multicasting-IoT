@@ -132,6 +132,7 @@ class SchedulingFunctionMSF(SchedulingFunctionBase):
 
     SLOTFRAME_HANDLE_AUTONOMOUS_CELLS = 1
     SLOTFRAME_HANDLE_NEGOTIATED_CELLS = 2
+    SLOTFRAME_HANDLE_MULTICAST_CELLS  = 3
     DEFAULT_CELL_LIST_LEN = 5
     MAX_RETRY = 3
     TX_CELL_OPT   = [d.CELLOPTION_TX]
@@ -169,9 +170,13 @@ class SchedulingFunctionMSF(SchedulingFunctionBase):
             slotframe_handle = self.SLOTFRAME_HANDLE_NEGOTIATED_CELLS,
             length           = slotframe_0.length
         )
-
+        self.mote.tsch.add_slotframe(
+            slotframe_handle = self.SLOTFRAME_HANDLE_MULTICAST_CELLS,
+            length           = slotframe_0.length
+        )
         # install our autonomous RX cell
         self.allocate_autonomous_rx_cell()
+        self.allocate_multicast_broadcast_cells()
 
         if self.mote.dagRoot:
             # do nothing
@@ -184,6 +189,7 @@ class SchedulingFunctionMSF(SchedulingFunctionBase):
         # cells there one by one
         self.mote.tsch.delete_slotframe(self.SLOTFRAME_HANDLE_AUTONOMOUS_CELLS)
         self.mote.tsch.delete_slotframe(self.SLOTFRAME_HANDLE_NEGOTIATED_CELLS)
+        self.mote.tsch.delete_slotframe(self.SLOTFRAME_HANDLE_MULTICAST_CELLS)
 
         if self.mote.dagRoot:
             # do nothing
@@ -491,7 +497,61 @@ class SchedulingFunctionMSF(SchedulingFunctionBase):
             ],
             slotframe_handle = self.SLOTFRAME_HANDLE_AUTONOMOUS_CELLS
         )
+    def allocate_multicast_broadcast_cells(self):
+        """
+        Instala celdas compartidas periódicas (TX|RX|SHARED, neighbor=None) para
+        descargar el tráfico broadcast multicast de la celda mínima (slot 0).
+        """
+        num_cells = getattr(self.settings, u'mcast_bcast_cells', 2)
+        if num_cells <= 0:
+            return
 
+        slotframe = self.mote.tsch.get_slotframe(self.SLOTFRAME_HANDLE_MULTICAST_CELLS)
+        auto_rx   = self.get_autonomous_rx_cell()
+        auto_slot = auto_rx.slot_offset if auto_rx else -1
+
+        step = max(1, slotframe.length // num_cells)
+        for i in range(num_cells):
+            slot_offset = (1 + i * step) % slotframe.length
+            if slot_offset == 0 or slot_offset == auto_slot:
+                slot_offset = (slot_offset + 1) % slotframe.length
+            channel_offset = (i + 1) % self.settings.phy_numChans
+
+            self.mote.tsch.addCell(
+                slotOffset       = slot_offset,
+                channelOffset    = channel_offset,
+                neighbor         = None,
+                cellOptions      = [
+                    d.CELLOPTION_TX,
+                    d.CELLOPTION_RX,
+                    d.CELLOPTION_SHARED
+                ],
+                slotframe_handle = self.SLOTFRAME_HANDLE_MULTICAST_CELLS,
+                link_type        = d.LINKTYPE_NORMAL
+            )
+
+    def check_burst_queue_occupancy(self, dst_mac):
+        """
+        Reacción inmediata ante ráfagas unicast (BMRF/MBMRF, Lee & Chung 2025):
+        si la cola hacia un vecino supera el 50%, dispara 6P ADD sin esperar a
+        que transcurran MSF_MAX_NUMCELLS celdas.
+        """
+        if dst_mac is None or dst_mac == d.BROADCAST_ADDRESS:
+            return
+
+        q_len = self.mote.tsch.get_num_packet_in_tx_queue(dst_mac)
+        burst_threshold = max(2, int(self.mote.tsch.txQueueSize * 0.5))
+
+        if q_len >= burst_threshold:
+            if dst_mac not in self.retry_count:
+                self.retry_count[dst_mac] = -1
+
+            if self.retry_count[dst_mac] == -1:
+                self.retry_count[dst_mac] = 0
+                self._request_adding_cells(
+                    neighbor     = dst_mac,
+                    num_tx_cells = 1
+                )
     # ======================= private ==========================================
 
     def _reset_cell_counters(self, cell_opt):
@@ -767,7 +827,11 @@ class SchedulingFunctionMSF(SchedulingFunctionBase):
         assert autonomous_rx_cell
         if autonomous_rx_cell.slot_offset in available_slots:
             available_slots.remove(autonomous_rx_cell.slot_offset)
-
+        mcast_sf = self.mote.tsch.get_slotframe(self.SLOTFRAME_HANDLE_MULTICAST_CELLS)
+        if mcast_sf:
+            for s in mcast_sf.get_busy_slots():
+                if s in available_slots:
+                    available_slots.remove(s)
         if len(available_slots) < cell_list_len:
             # we don't have enough available cells; no cell is selected
             selected_slots = []

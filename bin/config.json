@@ -1,26 +1,38 @@
 {
     "version":                                             0,
     "execution": {
-        "numCPUs":                                         1,
+        "numCPUs":                                         4,
         "numRuns":                                         1
     },
     "settings": {
         "combination": {
-            "exec_numMotes":                               [4]
+            "exec_numMotes":                               [30],
+            "multicast_protocol": [
+                "MBMRF"
+
+            ]
         },
         "regular": {
-            "exec_numSlotframesPerRun":                    1000,
+            "exec_numSlotframesPerRun":                    1200,
             "exec_minutesPerRun":                          null,
             "exec_randomSeed":                             "random",
 
             "secjoin_enabled":                             true,
 
-            "app":                                         "AppPeriodic",
-            "app_pkPeriod":                                60,
+            "app":                                         "AppMulticast",
+            "app_pkPeriod":                                10,
             "app_pkPeriodVar":                             0.05,
-            "app_pkLength":                                90,
+            "app_pkLength":                                80,
             "app_burstTimestamp":                          null,
             "app_burstNumPackets":                         0,
+
+            "mcast_group_ip":                              "ff1e::1",
+            "mcast_subscriber_ratio":                      0.6,
+            "mcast_source_mode":                           "root",
+            "mcast_warmup_sec":                            180.0,
+            "mcast_burst_size":                            3,
+            "bmrf_threshold":                              2,
+            "mcast_bcast_cells":                           2,
 
             "rpl_of":                                      "OF0",
             "rpl_daoPeriod":                               60,
@@ -32,7 +44,7 @@
             "fragmentation_ff_vrb_table_size":             50,
             "tsch_max_payload_len":                        90,
 
-            "sf_class":                                    "SFNone",
+            "sf_class":                                    "MSF",
 
             "tsch_slotDuration":                           0.010,
             "tsch_slotframeLength":                        101,
@@ -43,10 +55,9 @@
             "tsch_tx_queue_size":                          10,
             "tsch_max_tx_retries":                         5,
 
-
             "radio_stats_log_period_s":                    60,
 
-            "conn_class":                                  "Linear",
+            "conn_class":                                  "Random",
             "conn_simulate_ack_drop":                      false,
 
             "conn_trace":                                  null,
@@ -63,7 +74,6 @@
     "logging":                                             "all",
     "log_directory_name":                                  "startTime",
     "post": [
-        "python compute_kpis.py",
-        "python plot.py"
+
     ]
 }

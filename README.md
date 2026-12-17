@@ -43,3 +43,101 @@ pip install -r requirements.txt
 # Ejecutar simulación (configurar bin/config.json según protocolo)
 cd bin
 python runSim.py
+```
+
+## Estructura del proyecto
+
+├── bin/                                       # Scripts de ejecución, análisis y configuración
+│   ├── __init__.py
+│   ├── check_config_json.py                   # Validación del archivo de configuración JSON
+│   ├── compute_kpis.py                        # Cálculo de KPIs de las simulaciones
+│   ├── config.json                            # Parámetros principales de simulación
+│   ├── extract_config_json.py                 # Extracción de configuraciones
+│   ├── mergeLogs.py                           # Fusión de archivos de registro (logs)
+│   ├── multicast.py                           # Lógica/pruebas de tráfico multicast
+│   ├── plot.py                                # Generación de gráficos de resultados
+│   └── runSim.py                              # Script principal para ejecutar el simulador
+├── gui/                                       # Interfaz gráfica web (backend + frontend compilado)
+│   ├── backend/
+│   │   ├── test/                              # Pruebas unitarias del backend
+│   │   │   ├── __init__.py
+│   │   │   ├── test_log_notification.py
+│   │   │   └── test_sim.py
+│   │   ├── __init__.py
+│   │   ├── __main__.py
+│   │   ├── get_git_info                       # Utilidad para obtener información de Git
+│   │   ├── routes.py                          # Rutas/endpoints de la API del backend
+│   │   ├── sim.py                             # Gestión de simulaciones desde la GUI
+│   │   ├── start                              # Script de inicio (ejecutable)
+│   │   ├── start.py
+│   │   └── utils.py
+│   ├── dist/                                  # Frontend compilado para distribución
+│   │   ├── css/
+│   │   │   └── chunk-vendors.ab070236.css
+│   │   ├── js/
+│   │   │   ├── app.1eb97c2e.js
+│   │   │   ├── app.1eb97c2e.js.map
+│   │   │   ├── chunk-vendors.3fc01c7e.js
+│   │   │   └── chunk-vendors.3fc01c7e.js.map
+│   │   ├── favicon.ico
+│   │   └── index.html                         # Punto de entrada de la interfaz web
+│   ├── backend.config.json                    # Configuración específica del backend
+│   ├── LICENSE
+│   └── WEBAPP_COMMIT_INFO.txt                 # Referencia del commit de la webapp
+├── SimEngine/                                 # Motor central del simulador (6TiSCH / RPL / TSCH)
+│   ├── Mote/                                  # Modelado y pila de protocolos de cada nodo (mote)
+│   │   ├── __init__.py
+│   │   ├── app.py
+│   │   ├── Mote.py
+│   │   ├── MoteDefines.py
+│   │   ├── radio.py
+│   │   ├── rpl.py
+│   │   ├── secjoin.py
+│   │   ├── sf.py
+│   │   ├── sixlowpan.py
+│   │   ├── sixp.py
+│   │   ├── trickle_timer.py
+│   │   └── tsch.py
+│   ├── __init__.py
+│   ├── Connectivity.py                        # Gestión de conectividad y topología de red
+│   ├── SimConfig.py                           # Lectura y manejo de configuración del motor
+│   ├── SimEngine.py                           # Núcleo de eventos discretos
+│   ├── SimLog.py                              # Sistema de registro de eventos de simulación
+│   └── SimSettings.py                         # Ajustes globales de la simulación
+├── tests/                                     # Suite completa de pruebas (pytest)
+│   ├── __init__.py
+│   ├── conftest.py
+│   ├── test_app.py
+│   ├── test_check_config_json.py
+│   ├── test_compute_kpis.py
+│   ├── test_connectivity_k7.py
+│   ├── test_connectivity.py
+│   ├── test_discreteeventengine.py
+│   ├── test_dummy.py
+│   ├── test_fixture.py
+│   ├── test_fragmentation.py
+│   ├── test_mote_addr.py
+│   ├── test_random_seed.py
+│   ├── test_rpl_of_best_link_pdr.py
+│   ├── test_rpl.py
+│   ├── test_runsim.py
+│   ├── test_scenario.py
+│   ├── test_secjoin.py
+│   ├── test_sf.py
+│   ├── test_sim_config.py
+│   ├── test_singleton.py
+│   ├── test_sixp.py
+│   ├── test_trickle_timer.py
+│   ├── test_tsch_clock.py
+│   ├── test_tsch_slotframe.py
+│   ├── test_tsch.py
+│   └── test_utils.py
+├── traces/                                    # Trazas reales de red para conectividad
+│   └── grenoble.k7.gz
+├── .gitignore                                 # Reglas de exclusión (temporales, datos y cachés)
+├── bitbucket-pipelines.yml                    # Configuración de CI/CD en Bitbucket
+├── Jenkinsfile                                # Pipeline de integración continua en Jenkins
+├── LICENSE                                    # Licencia del proyecto
+├── README.md                                  # Documentación principal del repositorio
+└── requirements.txt                           # Dependencias de Python
+```[cite: 1, 2, 3, 4]

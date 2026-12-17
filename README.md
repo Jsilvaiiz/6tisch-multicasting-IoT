@@ -46,6 +46,7 @@ python runSim.py
 ```
 
 ## Estructura del proyecto
+```
 
 ├── bin/                                       # Scripts de ejecución, análisis y configuración
 │   ├── __init__.py

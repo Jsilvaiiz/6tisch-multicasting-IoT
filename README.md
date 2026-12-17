@@ -141,4 +141,4 @@ python runSim.py
 ├── LICENSE                                    # Licencia del proyecto
 ├── README.md                                  # Documentación principal del repositorio
 └── requirements.txt                           # Dependencias de Python
-```[cite: 1, 2, 3, 4]
+``

@@ -17,13 +17,6 @@ Este repositorio contiene un **simulador 6TiSCH modificado** para evaluar el des
 | BMRF | 43,93 ± 7,39 | 4,121 ± 2,505 | 390,5 ± 43,0 | 0,6517 ± 0,0488 |
 | MBMRF | 45,81 ± 8,12 | 4,426 ± 2,438 | 394,3 ± 41,2 | 0,6506 ± 0,0761 |
 
-## Contexto y Problema
-
-Las redes inalámbricas industriales (IIoT) tienen tráfico de uno a muchos que se beneficia del reenvío multicast IPv6. En 6TiSCH, la decisión de reenvío multicast y la asignación de celdas TSCH se resuelven por separado: el reenvío se decide en capa de red (heurística local) y la asignación de celdas en capa de enlace (MSF, orientada a unicast). No se sabe cómo se comportan SMRF, BMRF y MBMRF bajo MSF, ni qué parte de sus diferencias se explica por el modo de reenvío y qué parte por la asignación de celdas.
-
-## Objetivos
-
-**General:** Diseñar una función de planificación para redes 6TiSCH que trate el árbol multicast como objeto de diseño de primera clase, asignando conjuntamente el modo de reenvío por enlace y las celdas TSCH.
 
 **Específicos (etapa actual):**
 - Medir PDR multicast y retardo al último suscriptor de SMRF, BMRF y MBMRF bajo MSF.
@@ -36,17 +29,6 @@ Este fork de [6tisch/simulator](https://bitbucket.org/6tisch/simulator) incluye 
 - `SimEngine/`: implementación de SMRF, BMRF y MBMRF sobre MSF.
 - `bin/`: configuración de simulaciones para los tres protocolos.
 - `gui/`: artefactos de la interfaz web adaptados.
-
-**Commit relevante:** `Modificado para SMRF BMRF y MBMRF` (Dec 16, 2026).
-
-## Metodología
-
-- **Red:** 30 nodos, slotframe de 101 slots, 16 canales.
-- **Planificación:** MSF (RFC 9033).
-- **Protocolos:** SMRF, BMRF, MBMRF.
-- **Repeticiones:** 30 corridas independientes por protocolo (90 total).
-- **Métricas:** PDR multicast, retardo al último suscriptor, energía por nodo (índice ponderado de actividad de radio), equidad de Jain.
-- **Análisis estructural:** Inspección de una corrida representativa por protocolo (celdas asignadas, causas de descarte, estado de unión).
 
 ## Cómo Reproducir
 
